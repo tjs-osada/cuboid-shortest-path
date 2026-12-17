@@ -117,7 +117,7 @@
         </div>
         <div>
           <h1 class="text-base sm:text-lg font-bold text-slate-900 leading-tight">直方体の最短距離シミュレーション (B → P → H)</h1>
-          <p class="text-xs text-slate-500">赤い糸や点Pをドラッグして、全10辺を自由に移動できます</p>
+          <p class="text-xs text-slate-500">赤い糸や点Pをドラッグして、辺BC・EHを含む全12辺を自由に移動できます</p>
         </div>
       </div>
       <div class="flex items-center gap-2">
@@ -187,7 +187,7 @@
       </div>
     </section>
 
-    <!-- 右側: 数値表示・寸法・全10経路比較 -->
+    <!-- 右側: 数値表示・寸法・全12経路比較 -->
     <aside class="lg:col-span-4 flex flex-col gap-4">
 
       <!-- 現在の糸の長さ -->
@@ -252,9 +252,9 @@
         </div>
       </div>
 
-      <!-- 全10経路の比較・切り替えリスト -->
+      <!-- 全12経路の比較・切り替えリスト -->
       <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
-        <h2 class="text-sm font-bold text-slate-800 mb-2">全10経路の比較（クリックでも切替可）</h2>
+        <h2 class="text-sm font-bold text-slate-800 mb-2">全12経路の比較（クリックでも切替可）</h2>
         <div id="route-list" class="grid grid-cols-2 gap-1.5 text-xs"></div>
       </div>
 
@@ -276,7 +276,7 @@
         t: 0.45 // 選択辺上の位置 [0, 1]
       };
 
-      const ROUTE_KEYS = ['CG', 'CD', 'FG', 'AD', 'AE', 'EF', 'DH', 'GH', 'BA', 'BF'];
+      const ROUTE_KEYS = ['CG', 'CD', 'FG', 'AD', 'AE', 'EF', 'DH', 'GH', 'BA', 'BF', 'BC', 'EH'];
 
       // 各頂点の座標を計算 (中心を原点に配置)
       // 前面: B(左上), C(右上), F(左下), G(右下)
@@ -297,6 +297,8 @@
 
       // 辺の端点
       const EDGE_ENDPOINTS = {
+        EH: ['E', 'H'],
+        BC: ['B', 'C'],
         CG: ['C', 'G'],
         CD: ['C', 'D'],
         FG: ['F', 'G'],
@@ -312,8 +314,46 @@
       // 各経路の展開図メタ情報・距離計算
       // 2面展開の6辺: CG, CD, FG, AD, AE, EF
       // 3区間（表面折り返し Q経由）の4辺: DH(Q on AD), GH(Q on FG), BA(Q on AD), BF(Q on FG)
-      function getRouteInfo(key, w, d, h) {
+      // BC上のPからHまで、3種類の2面展開から最短の表面経路を選ぶ。
+      function getBCUnfolding(w, d, h, t) {
+        const remaining = w * (1 - t);
+        const candidates = [
+          { viaEdge: 'AD', label: '上面 ABCD → 背面 ADHE', length: Math.hypot(remaining, d + h), formula: `√(${w}² + (${d} + ${h})²) = √${w ** 2 + (d + h) ** 2}` },
+          { viaEdge: 'CD', label: '上面 ABCD → 右側面 CDHG', length: Math.hypot(remaining + h, d), formula: `√((${w} + ${h})² + ${d}²) = √${(w + h) ** 2 + d ** 2}` },
+          { viaEdge: 'CG', label: '前面 BCGF → 右側面 CDHG', length: Math.hypot(remaining + d, h), formula: `√((${w} + ${d})² + ${h}²) = √${(w + d) ** 2 + h ** 2}` }
+        ];
+        return candidates.reduce((best, candidate) => candidate.length < best.length ? candidate : best);
+      }
+
+      function getRouteInfo(key, w, d, h, t = 0) {
         switch (key) {
+          case 'EH': {
+            // BCと中心対称。B→Q→P→Hの順に表面を通る。
+            const unfolding = getBCUnfolding(w, d, h, 1 - t);
+            const optimal = getBCUnfolding(w, d, h, 0);
+            const viaEdge = { AD: 'FG', CD: 'EF', CG: 'AE' }[unfolding.viaEdge];
+            const label = {
+              FG: '前面 BCGF → 底面 EFGH',
+              EF: '左側面 ABFE → 底面 EFGH',
+              AE: '左側面 ABFE → 背面 ADHE'
+            }[viaEdge];
+            return {
+              key, label: `${label}（辺${viaEdge}上のQ経由）`,
+              edgeName: 'EH', isViaQ: true, viaEdge,
+              optT: 1, minLen: optimal.length,
+              formula: `P=Hのとき最短: ${optimal.formula}`
+            };
+          }
+          case 'BC': {
+            const unfolding = getBCUnfolding(w, d, h, t);
+            const optimal = getBCUnfolding(w, d, h, 0);
+            return {
+              key, label: `${unfolding.label}（辺${unfolding.viaEdge}上のQ経由）`,
+              edgeName: 'BC', isViaQ: true, viaEdge: unfolding.viaEdge,
+              optT: 0, minLen: optimal.length,
+              formula: `P=Bのとき最短: ${optimal.formula}`
+            };
+          }
           case 'CG':
             return {
               key, label: '前面 BCGF → 右側面 CDHG',
@@ -413,7 +453,34 @@
         const v = getVertices(w, d, h);
         const [e1, e2] = EDGE_ENDPOINTS[route];
         const P = new THREE.Vector3().lerpVectors(v[e1], v[e2], t);
-        const info = getRouteInfo(route, w, d, h);
+        const info = getRouteInfo(route, w, d, h, t);
+
+        if (route === 'EH') {
+          let Q;
+          if (info.viaEdge === 'FG') {
+            Q = new THREE.Vector3().lerpVectors(v.F, v.G, t * h / (d + h));
+          } else if (info.viaEdge === 'EF') {
+            Q = new THREE.Vector3().lerpVectors(v.E, v.F, t * w / (t * w + h));
+          } else {
+            Q = new THREE.Vector3().lerpVectors(v.A, v.E, d / (t * w + d));
+          }
+          const segs = [v.B.distanceTo(Q), Q.distanceTo(P), P.distanceTo(v.H)];
+          return { points: [v.B, Q, P, v.H], P, Q, segs, total: segs.reduce((sum, length) => sum + length, 0), info };
+        }
+
+        if (route === 'BC') {
+          let Q;
+          if (info.viaEdge === 'AD') {
+            Q = new THREE.Vector3().lerpVectors(v.A, v.D, t + (1 - t) * d / (d + h));
+          } else {
+            const remaining = w * (1 - t);
+            const alongTop = info.viaEdge === 'CD';
+            const beyond = alongTop ? h : d;
+            Q = new THREE.Vector3().lerpVectors(v.C, v[alongTop ? 'D' : 'G'], remaining / (remaining + beyond));
+          }
+          const segs = [v.B.distanceTo(P), P.distanceTo(Q), Q.distanceTo(v.H)];
+          return { points: [v.B, P, Q, v.H], P, Q, segs, total: segs.reduce((sum, length) => sum + length, 0), info };
+        }
 
         if (!info.isViaQ) {
           const s1 = v.B.distanceTo(P);
@@ -726,7 +793,7 @@
         };
       }
 
-      // 画面上のマウス座標から全10辺のうち最も近い辺と t を求める
+      // 画面上のマウス座標から全12辺のうち最も近い辺と t を求める
       function findClosestEdgeOnScreen(clientX, clientY) {
         const rect = container.getBoundingClientRect();
         const mx = clientX - rect.left;
@@ -830,7 +897,7 @@
         while (netSvg.firstChild) netSvg.removeChild(netSvg.firstChild);
 
         const { w, d, h, route, t } = state;
-        const info = getRouteInfo(route, w, d, h);
+        const info = getRouteInfo(route, w, d, h, t);
 
         // 各ルートごとの展開図座標系 (widthLen x heightLen)
         let isVertical = false;
@@ -840,7 +907,36 @@
         let face1Name = '', face2Name = '';
         let dim1Label = '', dim2Label = '', spanLabel = '';
 
-        if (route === 'CG') {
+        if (route === 'EH' && info.viaEdge === 'FG') {
+          isVertical = true;
+          widthLen = w; heightLen = h + d; foldPos = h;
+          vLabels = { tl: 'B', tr: 'C', foldA: 'F', foldB: 'G', bl: 'E', br: 'H' };
+          face1Name = '前面 (BCGF)'; face2Name = '底面 (EFGH)';
+          dim1Label = `${h} cm`; dim2Label = `${d} cm`; spanLabel = `${w} cm`;
+        } else if (route === 'EH') {
+          const viaBottom = info.viaEdge === 'EF';
+          foldPos = viaBottom ? h : d;
+          widthLen = foldPos + w; heightLen = viaBottom ? d : h;
+          vLabels = viaBottom
+            ? { tl: 'B', foldA: 'F', tr: 'G', bl: 'A', foldB: 'E', br: 'H' }
+            : { tl: 'B', foldA: 'A', tr: 'D', bl: 'F', foldB: 'E', br: 'H' };
+          face1Name = '左側面 (ABFE)'; face2Name = viaBottom ? '底面 (EFGH)' : '背面 (ADHE)';
+          dim1Label = `${foldPos} cm`; dim2Label = `${w} cm`; spanLabel = `${heightLen} cm`;
+        } else if (route === 'BC' && info.viaEdge === 'AD') {
+          isVertical = true;
+          widthLen = w; heightLen = d + h; foldPos = d;
+          vLabels = { tl: 'B', tr: 'C', foldA: 'A', foldB: 'D', bl: 'E', br: 'H' };
+          face1Name = '上面 (ABCD)'; face2Name = '背面 (ADHE)';
+          dim1Label = `${d} cm`; dim2Label = `${h} cm`; spanLabel = `${w} cm`;
+        } else if (route === 'BC') {
+          const alongTop = info.viaEdge === 'CD';
+          widthLen = w + (alongTop ? h : d); heightLen = alongTop ? d : h; foldPos = w;
+          vLabels = alongTop
+            ? { tl: 'B', foldA: 'C', tr: 'G', bl: 'A', foldB: 'D', br: 'H' }
+            : { tl: 'B', foldA: 'C', tr: 'D', bl: 'F', foldB: 'G', br: 'H' };
+          face1Name = alongTop ? '上面 (ABCD)' : '前面 (BCGF)'; face2Name = '右側面 (CDHG)';
+          dim1Label = `${w} cm`; dim2Label = `${alongTop ? h : d} cm`; spanLabel = `${heightLen} cm`;
+        } else if (route === 'CG') {
           widthLen = w + d; heightLen = h; foldPos = w;
           vLabels = { tl: 'B', foldA: 'C', tr: 'D', bl: 'F', foldB: 'G', br: 'H' };
           face1Name = '前面 (BCGF)'; face2Name = '右側面 (CDHG)';
@@ -876,11 +972,17 @@
 
         const vbW = 600, vbH = 320;
         const padX = 115, padY = 54;
-        const scale = Math.min((vbW - padX * 2) / widthLen, (vbH - padY * 2) / heightLen);
+        // BC・EHは経路が切り替わっても移動辺の位置と縮尺を固定する。
+        const fixedEdge = route === 'BC' || route === 'EH';
+        const fitWidth = fixedEdge ? w + Math.max(d, h) : widthLen;
+        const fitHeight = fixedEdge ? d + h : heightLen;
+        const scale = Math.min((vbW - padX * 2) / fitWidth, (vbH - padY * 2) / fitHeight);
         const drawW = widthLen * scale;
         const drawH = heightLen * scale;
-        const ox = (vbW - drawW) / 2;
-        const oy = (vbH - drawH) / 2;
+        const ox = (vbW - fitWidth * scale) / 2
+          + (route === 'EH' ? (Math.max(d, h) - (isVertical ? 0 : foldPos)) * scale : 0);
+        const oy = (vbH - fitHeight * scale) / 2
+          + (route === 'EH' ? (fitHeight - heightLen) * scale : 0);
 
         const mapPt = (x, y) => ({ x: ox + x * scale, y: oy + y * scale });
 
@@ -968,7 +1070,22 @@
         let polyPts = [];
         let pPt, qPt = null;
 
-        if (!isVertical) {
+        if (route === 'EH') {
+          const edgeStart = isVertical ? 0 : foldPos;
+          pPt = mapPt(edgeStart + t * w, heightLen);
+          qPt = isVertical
+            ? mapPt(t * w * h / (d + h), h)
+            : mapPt(foldPos, heightLen * foldPos / (t * w + foldPos));
+          polyPts = [pB, qPt, pPt, pH];
+          netDragMeta = { axis: 'x', start: ox + edgeStart * scale, len: w * scale };
+        } else if (route === 'BC') {
+          pPt = mapPt(t * w, 0);
+          qPt = info.viaEdge === 'AD'
+            ? mapPt(t * w + (1 - t) * w * d / (d + h), d)
+            : mapPt(w, heightLen * w * (1 - t) / (widthLen - t * w));
+          polyPts = [pB, pPt, qPt, pH];
+          netDragMeta = { axis: 'x', start: ox, len: w * scale };
+        } else if (!isVertical) {
           pPt = mapPt(foldPos, t * heightLen);
           polyPts = [pB, pPt, pH];
           netDragMeta = { axis: 'y', start: oy, len: drawH };
@@ -1038,9 +1155,12 @@
       let draggingNet = false;
       function updateFromNetPointer(e) {
         if (!netDragMeta) return;
-        const rect = netSvg.getBoundingClientRect();
-        const svgX = ((e.clientX - rect.left) / rect.width) * 600;
-        const svgY = ((e.clientY - rect.top) / rect.height) * 320;
+        const matrix = netSvg.getScreenCTM();
+        if (!matrix) return;
+        const point = netSvg.createSVGPoint();
+        point.x = e.clientX;
+        point.y = e.clientY;
+        const { x: svgX, y: svgY } = point.matrixTransform(matrix.inverse());
         const raw = netDragMeta.axis === 'x'
           ? (svgX - netDragMeta.start) / netDragMeta.len
           : (svgY - netDragMeta.start) / netDragMeta.len;
@@ -1058,6 +1178,10 @@
         updateFromNetPointer(e);
       });
       netSvg.addEventListener('pointerup', e => {
+        draggingNet = false;
+        try { netSvg.releasePointerCapture(e.pointerId); } catch (_) {}
+      });
+      netSvg.addEventListener('pointercancel', e => {
         draggingNet = false;
         try { netSvg.releasePointerCapture(e.pointerId); } catch (_) {}
       });
