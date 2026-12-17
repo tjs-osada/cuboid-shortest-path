@@ -517,7 +517,7 @@
     // 2D 展開図 (SVG) の描画 & ドラッグ
     // =========================================================================
     const netSvg = document.getElementById('net-svg');
-    let svgGeom = { topY: 40, bottomY: 220, heightPx: 180, isVertical: false };
+    let svgGeom = { xC: 0, x1: 0, topY: 40, bottomY: 220, widthB: 100, heightPx: 180, isVertical: false, isSideEdge: false };
 
     function renderNetSVG() {
       const { W, D, H, routeId, pRatio } = state;
@@ -541,10 +541,53 @@
       const x1 = x0 + drawW;
       const bottomY = topY + drawH;
 
-      const pY = lbl.isVertical
-        ? topY + pRatio * drawH
-        : bottomY - pRatio * drawH;
-      svgGeom = { topY, bottomY, heightPx: drawH, isVertical: !!lbl.isVertical };
+      const isSideEdge = (routeId === 'DH' || routeId === 'GH');
+
+      svgGeom = { xC, x1, topY, bottomY, widthB: drawB, heightPx: drawH, isVertical: !!lbl.isVertical, isSideEdge };
+
+      let stringSvg = '';
+      let pDotSvg = '';
+
+      if (isSideEdge) {
+        // 辺DH / GH の場合: Pは底辺(DH または GH)上、Qは折り目(AD または FG)上
+        const pX = x1 - pRatio * drawB;
+        const pY = bottomY;
+        const Q = route.getQ3D(pRatio, W, D, H);
+        const qRatio = (Q.x + W / 2) / W; // 0(A/F) -> 1(D/G)
+        const qX = xC;
+        const qY = topY + qRatio * drawH;
+
+        stringSvg = `
+          <!-- 赤い糸 (B -> Q -> P -> H) -->
+          <line x1="${x0}" y1="${topY}" x2="${qX}" y2="${qY}" stroke="#ef4444" stroke-width="3.5" stroke-linecap="round"/>
+          <line x1="${qX}" y1="${qY}" x2="${pX}" y2="${pY}" stroke="#ef4444" stroke-width="3.5" stroke-linecap="round"/>
+          <line x1="${pX}" y1="${pY}" x2="${x1}" y2="${bottomY}" stroke="#ef4444" stroke-width="3.5" stroke-linecap="round"/>
+        `;
+        pDotSvg = `
+          <!-- 中継点Q -->
+          <circle cx="${qX}" cy="${qY}" r="5.5" fill="#f97316" stroke="#ffffff" stroke-width="2"/>
+          <text x="${qX - 16}" y="${qY + 5}" font-size="13" font-weight="700" fill="#ea580c">Q</text>
+          <!-- 点P (底辺上を左右にドラッグ可能) -->
+          <circle id="svg-p-dot" cx="${pX}" cy="${pY}" r="8" fill="#ef4444" stroke="#ffffff" stroke-width="2.5" style="cursor: ew-resize;"/>
+          <circle id="svg-p-hit" cx="${pX}" cy="${pY}" r="22" fill="transparent" style="cursor: ew-resize;"/>
+          <text x="${pX}" y="${pY - 14}" text-anchor="middle" font-size="15" font-weight="700" fill="#ef4444">P</text>
+        `;
+      } else {
+        const pY = lbl.isVertical
+          ? topY + pRatio * drawH
+          : bottomY - pRatio * drawH;
+        stringSvg = `
+          <!-- 赤い糸 (B -> P -> H) -->
+          <line x1="${x0}" y1="${topY}" x2="${xC}" y2="${pY}" stroke="#ef4444" stroke-width="3.5" stroke-linecap="round"/>
+          <line x1="${xC}" y1="${pY}" x2="${x1}" y2="${bottomY}" stroke="#ef4444" stroke-width="3.5" stroke-linecap="round"/>
+        `;
+        pDotSvg = `
+          <!-- 点P -->
+          <circle id="svg-p-dot" cx="${xC}" cy="${pY}" r="8" fill="#ef4444" stroke="#ffffff" stroke-width="2.5" style="cursor: ns-resize;"/>
+          <circle id="svg-p-hit" cx="${xC}" cy="${pY}" r="22" fill="transparent" style="cursor: ns-resize;"/>
+          <text x="${xC + 14}" y="${pY + 5}" font-size="15" font-weight="700" fill="#ef4444">P</text>
+        `;
+      }
 
       netSvg.innerHTML = `
         <rect x="${x0}" y="${topY}" width="${drawA}" height="${drawH}" fill="#e0f2fe" stroke="#0f172a" stroke-width="2" rx="2"/>
@@ -554,9 +597,7 @@
         <!-- 最短補助線 -->
         <line x1="${x0}" y1="${topY}" x2="${x1}" y2="${bottomY}" stroke="#10b981" stroke-width="2" stroke-dasharray="6,4" opacity="0.85"/>
 
-        <!-- 赤い糸 (B -> P -> H) -->
-        <line x1="${x0}" y1="${topY}" x2="${xC}" y2="${pY}" stroke="#ef4444" stroke-width="3.5" stroke-linecap="round"/>
-        <line x1="${xC}" y1="${pY}" x2="${x1}" y2="${bottomY}" stroke="#ef4444" stroke-width="3.5" stroke-linecap="round"/>
+        ${stringSvg}
 
         <!-- 面タイトル -->
         <text x="${x0 + drawA / 2}" y="${topY + 22}" text-anchor="middle" font-size="11" fill="#475569" font-weight="600">${lbl.f1}</text>
@@ -575,22 +616,24 @@
         <text x="${xC + drawB / 2}" y="${bottomY + 20}" text-anchor="middle" font-size="12" fill="#475569">${dims.b} cm</text>
         <text x="${x1 + 14}" y="${topY + drawH / 2 + 4}" text-anchor="start" font-size="12" fill="#475569">${dims.edgeLen} cm</text>
 
-        <!-- 点P -->
-        <circle id="svg-p-dot" cx="${xC}" cy="${pY}" r="8" fill="#ef4444" stroke="#ffffff" stroke-width="2.5" style="cursor: ns-resize;"/>
-        <circle id="svg-p-hit" cx="${xC}" cy="${pY}" r="22" fill="transparent" style="cursor: ns-resize;"/>
-        <text x="${xC + 14}" y="${pY + 5}" font-size="15" font-weight="700" fill="#ef4444">P</text>
+        ${pDotSvg}
       `;
     }
 
     let isDraggingSVG = false;
-    function updatePFromSVG(clientY) {
+    function updatePFromSVG(clientX, clientY) {
       const pt = netSvg.createSVGPoint();
-      pt.x = 0;
+      pt.x = clientX;
       pt.y = clientY;
       const svgP = pt.matrixTransform(netSvg.getScreenCTM().inverse());
-      const ratio = svgGeom.isVertical
-        ? (svgP.y - svgGeom.topY) / svgGeom.heightPx
-        : (svgGeom.bottomY - svgP.y) / svgGeom.heightPx;
+      let ratio;
+      if (svgGeom.isSideEdge) {
+        ratio = (svgGeom.x1 - svgP.x) / (svgGeom.widthB || 1);
+      } else {
+        ratio = svgGeom.isVertical
+          ? (svgP.y - svgGeom.topY) / svgGeom.heightPx
+          : (svgGeom.bottomY - svgP.y) / svgGeom.heightPx;
+      }
       state.pRatio = Math.max(0, Math.min(1, ratio));
       syncAllUI();
     }
@@ -599,11 +642,11 @@
       if (e.target.id === 'svg-p-dot' || e.target.id === 'svg-p-hit') {
         isDraggingSVG = true;
         netSvg.setPointerCapture(e.pointerId);
-        updatePFromSVG(e.clientY);
+        updatePFromSVG(e.clientX, e.clientY);
       }
     });
     netSvg.addEventListener('pointermove', (e) => {
-      if (isDraggingSVG) updatePFromSVG(e.clientY);
+      if (isDraggingSVG) updatePFromSVG(e.clientX, e.clientY);
     });
     netSvg.addEventListener('pointerup', () => { isDraggingSVG = false; });
 
