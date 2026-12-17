@@ -1,0 +1,872 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>直方体の最短距離シミュレーション (B→P→H)</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Three.js (r128) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;700&display=swap');
+    body {
+      font-family: 'Inter', 'Noto Sans JP', sans-serif;
+      overscroll-behavior: none;
+    }
+    .canvas-container {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      overflow: hidden;
+    }
+    .label-3d {
+      position: absolute;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      font-weight: 700;
+      user-select: none;
+      text-shadow:
+        -1.5px -1.5px 0 rgba(255,255,255,0.95),
+         1.5px -1.5px 0 rgba(255,255,255,0.95),
+        -1.5px  1.5px 0 rgba(255,255,255,0.95),
+         1.5px  1.5px 0 rgba(255,255,255,0.95);
+    }
+    input[type="range"] {
+      accent-color: #2563eb;
+    }
+  </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen flex flex-col">
+
+  <!-- ヘッダー -->
+  <header class="bg-white border-b border-slate-200 px-4 py-3 shadow-sm">
+    <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 class="text-lg sm:text-xl font-bold text-slate-900 flex items-center gap-2">
+          <span class="inline-block w-3 h-3 rounded-full bg-red-500"></span>
+          直方体の最短距離シミュレーション（B → P → H）
+        </h1>
+        <p class="text-xs text-slate-500 mt-0.5">
+          3Dモデル上の<span class="font-semibold text-red-600">赤い糸・点P</span>を直接ドラッグすると、通過する辺（全8経路）を自由に移動できます
+        </p>
+      </div>
+      <div class="flex flex-wrap items-center gap-2">
+        <button id="btn-snap-current" class="px-3 py-1.5 text-xs sm:text-sm font-medium bg-red-50 text-red-700 border border-red-200 rounded-lg hover:bg-red-100 transition">
+          この辺の最短へ
+        </button>
+        <button id="btn-snap-global" class="px-3 py-1.5 text-xs sm:text-sm font-medium bg-blue-600 text-white rounded-lg hover:bg-blue-700 shadow-sm transition">
+          全体最短ルートへ移動
+        </button>
+        <button id="btn-reset-cam" class="px-3 py-1.5 text-xs sm:text-sm font-medium bg-slate-100 text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-200 transition">
+          視点リセット
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- メインコンテンツ -->
+  <main class="flex-1 max-w-7xl w-full mx-auto p-3 sm:p-4 grid grid-cols-1 lg:grid-cols-12 gap-4">
+
+    <!-- 左側: 3Dモデル & 2D展開図 -->
+    <div class="lg:col-span-8 flex flex-col gap-4">
+
+      <!-- 3Dビュー -->
+      <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden flex flex-col">
+        <div class="px-4 py-2.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-bold px-2 py-0.5 rounded bg-slate-800 text-white">3Dモデル</span>
+            <span id="badge-route" class="text-xs font-bold px-2 py-0.5 rounded bg-orange-100 text-orange-700 border border-orange-200">
+              通過辺: CG
+            </span>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <button id="btn-zoom-in" class="w-7 h-7 flex items-center justify-center rounded-md bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 font-bold text-sm" title="ズームイン">＋</button>
+            <button id="btn-zoom-out" class="w-7 h-7 flex items-center justify-center rounded-md bg-white border border-slate-200 text-slate-700 hover:bg-slate-100 font-bold text-sm" title="ズームアウト">－</button>
+          </div>
+        </div>
+        <div id="three-container" class="canvas-container h-[340px] sm:h-[400px] bg-gradient-to-b from-slate-50 to-sky-50/40">
+          <div id="labels-layer" class="absolute inset-0 pointer-events-none"></div>
+          <div class="absolute bottom-2 left-3 right-3 flex items-center justify-between pointer-events-none text-[11px] text-slate-500">
+            <span class="bg-white/80 backdrop-blur px-2 py-0.5 rounded border border-slate-200">背景ドラッグ: 回転 / ホイール: ズーム</span>
+            <span class="bg-red-50/90 text-red-600 px-2 py-0.5 rounded border border-red-200 font-medium">赤い糸・点Pをドラッグ: 辺を移動</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- 2D展開図 -->
+      <section class="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
+        <div class="px-4 py-2.5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/70">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-bold px-2 py-0.5 rounded bg-blue-600 text-white">2D展開図</span>
+            <span id="net-faces-label" class="text-xs text-slate-600 font-medium">前面 BCGF → 右側面 CGHD</span>
+          </div>
+          <span class="text-[11px] text-slate-500">図上の赤い点Pを上下にドラッグしても動かせます</span>
+        </div>
+        <div class="p-3 sm:p-4 flex flex-col items-center justify-center bg-slate-50/40">
+          <svg id="net-svg" viewBox="0 0 560 280" class="w-full max-w-xl h-auto select-none touch-none"></svg>
+          <div id="formula-box" class="mt-2 text-xs sm:text-sm text-slate-700 bg-white px-3 py-1.5 rounded-lg border border-slate-200 font-medium">
+            最短距離 = √((5 + 4)² + 3²) = √90 ≈ 9.49 cm
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- 右側: 数値表示 & コントロールパネル -->
+    <aside class="lg:col-span-4 flex flex-col gap-4">
+
+      <!-- 糸の長さ表示 -->
+      <section class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+        <h2 class="text-sm font-bold text-slate-800 mb-3">現在の糸の長さ</h2>
+        <div class="bg-red-50 border border-red-200 rounded-xl p-3 text-center mb-3">
+          <div class="text-xs text-red-600 font-medium">合計の長さ（B → P → H）</div>
+          <div class="text-3xl font-bold text-red-600 tracking-tight mt-0.5">
+            <span id="val-total">0.00</span> <span class="text-base font-medium">cm</span>
+          </div>
+          <div class="text-[11px] text-slate-600 mt-1">
+            この辺の最短: <span id="val-route-min" class="font-bold text-slate-800">0.00</span> cm
+          </div>
+        </div>
+        <div class="grid grid-cols-2 gap-2 text-center">
+          <div class="bg-slate-50 rounded-lg p-2 border border-slate-200">
+            <div class="text-[11px] text-slate-500">前半 (B→P)</div>
+            <div class="text-sm font-bold text-slate-800"><span id="val-bp">0.00</span> cm</div>
+          </div>
+          <div class="bg-slate-50 rounded-lg p-2 border border-slate-200">
+            <div class="text-[11px] text-slate-500">後半 (P→H)</div>
+            <div class="text-sm font-bold text-slate-800"><span id="val-ph">0.00</span> cm</div>
+          </div>
+        </div>
+        <p id="surface-note" class="hidden mt-2 text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-2.5 py-1.5">
+          ※ この辺では直方体の中を通らないよう、表面の中継点Qを通って計算しています。
+        </p>
+      </section>
+
+      <!-- 寸法スライダー -->
+      <section class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4 space-y-3">
+        <div class="flex items-center justify-between">
+          <h2 class="text-sm font-bold text-slate-800">直方体のサイズ変更</h2>
+          <button id="btn-reset-dims" class="text-[11px] text-blue-600 hover:underline">初期値(5,4,3)</button>
+        </div>
+
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="text-slate-600 font-medium">横 (FG)</span>
+            <span class="font-bold text-slate-900"><span id="disp-w">5</span> cm</span>
+          </div>
+          <input id="slider-w" type="range" min="1" max="10" step="0.5" value="5" class="w-full" />
+        </div>
+
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="text-slate-600 font-medium">奥行 (GH)</span>
+            <span class="font-bold text-slate-900"><span id="disp-d">4</span> cm</span>
+          </div>
+          <input id="slider-d" type="range" min="1" max="10" step="0.5" value="4" class="w-full" />
+        </div>
+
+        <div>
+          <div class="flex justify-between text-xs mb-1">
+            <span class="text-slate-600 font-medium">高さ (DH)</span>
+            <span class="font-bold text-slate-900"><span id="disp-h">3</span> cm</span>
+          </div>
+          <input id="slider-h" type="range" min="1" max="10" step="0.5" value="3" class="w-full" />
+        </div>
+      </section>
+
+      <!-- 全8経路の比較 -->
+      <section class="bg-white rounded-2xl border border-slate-200 shadow-sm p-4">
+        <h2 class="text-sm font-bold text-slate-800 mb-2">通過する辺の切り替え（全8経路）</h2>
+        <div id="route-list" class="grid grid-cols-2 gap-1.5"></div>
+      </section>
+
+    </aside>
+  </main>
+
+  <script>
+    // =========================================================================
+    // 状態管理
+    // =========================================================================
+    const state = {
+      W: 5, // 横 (FG)
+      D: 4, // 奥行 (GH)
+      H: 3, // 高さ (DH)
+      routeId: 'CG',
+      pRatio: 0.5
+    };
+
+    // 8経路の定義
+    // getP3D: 辺上の点Pの3D座標
+    // getQ3D: 辺DH/GHのとき直方体表面を通るための中継点Q
+    // netLabels: 2D展開図の頂点ラベルと向き
+    const ROUTES = {
+      CG: {
+        id: 'CG', label: '辺 CG', faces: '前面 BCGF → 右側面 CGHD',
+        pStart: 'G', pEnd: 'C',
+        getDims: (W, D, H) => ({ a: W, b: D, edgeLen: H, leg1: W + D, leg2: H, formulaText: `(${W} + ${D})² + ${H}²` }),
+        netLabels: { tl: 'B', tc: 'C', tr: 'D', bl: 'F', bc: 'G', br: 'H', f1: '前面 (BCGF)', f2: '右側面 (CGHD)', isVertical: false },
+        getP3D: (r, W, D, H) => new THREE.Vector3(W / 2, -H / 2 + r * H, D / 2),
+        getQ3D: null,
+        getOptRatio: (W, D, H) => D / (W + D),
+        getMinDist: (W, D, H) => Math.hypot(W + D, H)
+      },
+      CD: {
+        id: 'CD', label: '辺 CD', faces: '上面 ABCD → 右側面 CGHD',
+        pStart: 'C', pEnd: 'D',
+        getDims: (W, D, H) => ({ a: W, b: H, edgeLen: D, leg1: W + H, leg2: D, formulaText: `(${W} + ${H})² + ${D}²` }),
+        netLabels: { tl: 'B', tc: 'C', tr: 'G', bl: 'A', bc: 'D', br: 'H', f1: '上面 (ABCD)', f2: '右側面 (CGHD)', isVertical: false },
+        getP3D: (r, W, D, H) => new THREE.Vector3(W / 2, H / 2, D / 2 - r * D),
+        getQ3D: null,
+        getOptRatio: (W, D, H) => W / (W + H),
+        getMinDist: (W, D, H) => Math.hypot(W + H, D)
+      },
+      FG: {
+        id: 'FG', label: '辺 FG', faces: '前面 BCGF → 底面 EFGH',
+        pStart: 'F', pEnd: 'G',
+        getDims: (W, D, H) => ({ a: H, b: D, edgeLen: W, leg1: H + D, leg2: W, formulaText: `(${H} + ${D})² + ${W}²` }),
+        netLabels: { tl: 'B', tc: 'F', tr: 'E', bl: 'C', bc: 'G', br: 'H', f1: '前面 (BCGF)', f2: '底面 (EFGH)', isVertical: true },
+        getP3D: (r, W, D, H) => new THREE.Vector3(-W / 2 + r * W, -H / 2, D / 2),
+        getQ3D: null,
+        getOptRatio: (W, D, H) => H / (H + D),
+        getMinDist: (W, D, H) => Math.hypot(H + D, W)
+      },
+      AD: {
+        id: 'AD', label: '辺 AD', faces: '上面 ABCD → 背面 ADHE',
+        pStart: 'A', pEnd: 'D',
+        getDims: (W, D, H) => ({ a: D, b: H, edgeLen: W, leg1: D + H, leg2: W, formulaText: `(${D} + ${H})² + ${W}²` }),
+        netLabels: { tl: 'B', tc: 'A', tr: 'E', bl: 'C', bc: 'D', br: 'H', f1: '上面 (ABCD)', f2: '背面 (ADHE)', isVertical: true },
+        getP3D: (r, W, D, H) => new THREE.Vector3(-W / 2 + r * W, H / 2, -D / 2),
+        getQ3D: null,
+        getOptRatio: (W, D, H) => D / (D + H),
+        getMinDist: (W, D, H) => Math.hypot(D + H, W)
+      },
+      AE: {
+        id: 'AE', label: '辺 AE', faces: '左側面 ABFE → 背面 ADHE',
+        pStart: 'E', pEnd: 'A',
+        getDims: (W, D, H) => ({ a: D, b: W, edgeLen: H, leg1: D + W, leg2: H, formulaText: `(${D} + ${W})² + ${H}²` }),
+        netLabels: { tl: 'B', tc: 'A', tr: 'D', bl: 'F', bc: 'E', br: 'H', f1: '左側面 (ABFE)', f2: '背面 (ADHE)', isVertical: false },
+        getP3D: (r, W, D, H) => new THREE.Vector3(-W / 2, -H / 2 + r * H, -D / 2),
+        getQ3D: null,
+        getOptRatio: (W, D, H) => W / (D + W),
+        getMinDist: (W, D, H) => Math.hypot(D + W, H)
+      },
+      EF: {
+        id: 'EF', label: '辺 EF', faces: '左側面 ABFE → 底面 EFGH',
+        pStart: 'F', pEnd: 'E',
+        getDims: (W, D, H) => ({ a: H, b: W, edgeLen: D, leg1: H + W, leg2: D, formulaText: `(${H} + ${W})² + ${D}²` }),
+        netLabels: { tl: 'B', tc: 'F', tr: 'G', bl: 'A', bc: 'E', br: 'H', f1: '左側面 (ABFE)', f2: '底面 (EFGH)', isVertical: false },
+        getP3D: (r, W, D, H) => new THREE.Vector3(-W / 2, -H / 2, D / 2 - r * D),
+        getQ3D: null,
+        getOptRatio: (W, D, H) => H / (H + W),
+        getMinDist: (W, D, H) => Math.hypot(H + W, D)
+      },
+      DH: {
+        id: 'DH', label: '辺 DH', faces: '上面 ABCD → 背面 ADHE（辺AD上の中継点Q経由）',
+        pStart: 'H', pEnd: 'D',
+        getDims: (W, D, H) => ({ a: D, b: H, edgeLen: W, leg1: D + H, leg2: W, formulaText: `表面経由 (Q∈AD)` }),
+        netLabels: { tl: 'B', tc: 'A', tr: 'E', bl: 'C', bc: 'D', br: 'H', f1: '上面 (ABCD)', f2: '背面 (ADHE)', isVertical: true },
+        getP3D: (r, W, D, H) => new THREE.Vector3(W / 2, -H / 2 + r * H, -D / 2),
+        getQ3D: (r, W, D, H) => {
+          const yOffset = (1 - r) * H;
+          const qRatio = D / (D + yOffset || 0.0001);
+          return new THREE.Vector3(-W / 2 + qRatio * W, H / 2, -D / 2);
+        },
+        getOptRatio: () => 0,
+        getMinDist: (W, D, H) => Math.hypot(D + H, W)
+      },
+      GH: {
+        id: 'GH', label: '辺 GH', faces: '前面 BCGF → 底面 EFGH（辺FG上の中継点Q経由）',
+        pStart: 'H', pEnd: 'G',
+        getDims: (W, D, H) => ({ a: H, b: D, edgeLen: W, leg1: H + D, leg2: W, formulaText: `表面経由 (Q∈FG)` }),
+        netLabels: { tl: 'B', tc: 'F', tr: 'E', bl: 'C', bc: 'G', br: 'H', f1: '前面 (BCGF)', f2: '底面 (EFGH)', isVertical: true },
+        getP3D: (r, W, D, H) => new THREE.Vector3(W / 2, -H / 2, -D / 2 + r * D),
+        getQ3D: (r, W, D, H) => {
+          const zOffset = (1 - r) * D;
+          const qRatio = H / (H + zOffset || 0.0001);
+          return new THREE.Vector3(-W / 2 + qRatio * W, -H / 2, D / 2);
+        },
+        getOptRatio: () => 0,
+        getMinDist: (W, D, H) => Math.hypot(H + D, W)
+      }
+    };
+
+    const ROUTE_KEYS = ['CG', 'CD', 'FG', 'AD', 'AE', 'EF', 'DH', 'GH'];
+
+    // =========================================================================
+    // Three.js セットアップ
+    // =========================================================================
+    const container = document.getElementById('three-container');
+    const labelsLayer = document.getElementById('labels-layer');
+
+    const scene = new THREE.Scene();
+    const camera = new THREE.PerspectiveCamera(40, 1, 0.1, 100);
+    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    container.appendChild(renderer.domElement);
+
+    const camState = { theta: 0.62, phi: 1.18, radius: 13.5 };
+    function updateCamera() {
+      const x = camState.radius * Math.sin(camState.phi) * Math.sin(camState.theta);
+      const y = camState.radius * Math.cos(camState.phi);
+      const z = camState.radius * Math.sin(camState.phi) * Math.cos(camState.theta);
+      camera.position.set(x, y, z);
+      camera.lookAt(0, 0, 0);
+    }
+    updateCamera();
+
+    const boxGroup = new THREE.Group();
+    scene.add(boxGroup);
+
+    const stringGroup = new THREE.Group();
+    scene.add(stringGroup);
+
+    let activeEdgeMesh = null;
+    let pointPMesh = null;
+    let pointQMesh = null;
+    let stringHitMeshes = [];
+    let vertexLabels = [];
+
+    function getVerts(W, D, H) {
+      return {
+        A: new THREE.Vector3(-W / 2,  H / 2, -D / 2),
+        B: new THREE.Vector3(-W / 2,  H / 2,  D / 2),
+        C: new THREE.Vector3( W / 2,  H / 2,  D / 2),
+        D: new THREE.Vector3( W / 2,  H / 2, -D / 2),
+        E: new THREE.Vector3(-W / 2, -H / 2, -D / 2),
+        F: new THREE.Vector3(-W / 2, -H / 2,  D / 2),
+        G: new THREE.Vector3( W / 2, -H / 2,  D / 2),
+        H: new THREE.Vector3( W / 2, -H / 2, -D / 2)
+      };
+    }
+
+    function clearGroup(group) {
+      while (group.children.length > 0) {
+        const obj = group.children[0];
+        group.remove(obj);
+        if (obj.geometry) obj.geometry.dispose();
+        if (obj.material) obj.material.dispose();
+      }
+    }
+
+    function rebuildBox() {
+      clearGroup(boxGroup);
+      const { W, D, H } = state;
+      const V = getVerts(W, D, H);
+
+      // 半透明の直方体
+      const geom = new THREE.BoxGeometry(W, H, D);
+      const mat = new THREE.MeshBasicMaterial({
+        color: 0xdcf0ff,
+        transparent: true,
+        opacity: 0.45,
+        depthWrite: false
+      });
+      boxGroup.add(new THREE.Mesh(geom, mat));
+
+      // 実線エッジ & 破線エッジ
+      const solidPairs = [['A','B'],['B','C'],['C','D'],['D','A'],['B','F'],['C','G'],['D','H'],['F','G'],['G','H']];
+      const dashedPairs = [['A','E'],['E','F'],['E','H']];
+
+      const solidMat = new THREE.LineBasicMaterial({ color: 0x0f172a });
+      solidPairs.forEach(([p1, p2]) => {
+        const g = new THREE.BufferGeometry().setFromPoints([V[p1], V[p2]]);
+        boxGroup.add(new THREE.Line(g, solidMat));
+      });
+
+      const dashedMat = new THREE.LineDashedMaterial({ color: 0x475569, dashSize: 0.25, gapSize: 0.18 });
+      dashedPairs.forEach(([p1, p2]) => {
+        const g = new THREE.BufferGeometry().setFromPoints([V[p1], V[p2]]);
+        const line = new THREE.Line(g, dashedMat);
+        line.computeLineDistances();
+        boxGroup.add(line);
+      });
+
+      // 選択中の辺をオレンジ色で強調
+      const route = ROUTES[state.routeId];
+      const eStart = route.getP3D(0, W, D, H);
+      const eEnd = route.getP3D(1, W, D, H);
+      const eGeom = new THREE.BufferGeometry().setFromPoints([eStart, eEnd]);
+      const eMat = new THREE.LineBasicMaterial({ color: 0xf97316, linewidth: 2 });
+      activeEdgeMesh = new THREE.Line(eGeom, eMat);
+      boxGroup.add(activeEdgeMesh);
+
+      // ラベル要素の生成
+      labelsLayer.innerHTML = '';
+      vertexLabels = [];
+      const pad = 0.42;
+      Object.entries(V).forEach(([name, pos]) => {
+        const div = document.createElement('div');
+        div.className = 'label-3d text-sm sm:text-base text-slate-900';
+        div.textContent = name;
+        labelsLayer.appendChild(div);
+        const dir = pos.clone().normalize().multiplyScalar(pad);
+        vertexLabels.push({ el: div, pos: pos.clone().add(dir) });
+      });
+
+      // 寸法ラベル
+      const dimSpecs = [
+        { text: `${W}cm`, pos: new THREE.Vector3(0, -H / 2 - 0.35, D / 2 + 0.3) },
+        { text: `${D}cm`, pos: new THREE.Vector3(W / 2 + 0.4, -H / 2 - 0.25, 0) },
+        { text: `${H}cm`, pos: new THREE.Vector3(W / 2 + 0.45, 0, -D / 2) }
+      ];
+      dimSpecs.forEach(s => {
+        const div = document.createElement('div');
+        div.className = 'label-3d text-[11px] sm:text-xs text-slate-600';
+        div.textContent = s.text;
+        labelsLayer.appendChild(div);
+        vertexLabels.push({ el: div, pos: s.pos });
+      });
+
+      // 点Pのラベル
+      const pDiv = document.createElement('div');
+      pDiv.className = 'label-3d text-sm sm:text-base text-red-600';
+      pDiv.textContent = 'P';
+      labelsLayer.appendChild(pDiv);
+      vertexLabels.push({ el: pDiv, isP: true, pos: new THREE.Vector3() });
+    }
+
+    function addTubeSegment(p1, p2, radius, color, isHitTarget) {
+      const curve = new THREE.LineCurve3(p1, p2);
+      const geom = new THREE.TubeGeometry(curve, 1, radius, 8, false);
+      const mat = isHitTarget
+        ? new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+        : new THREE.MeshBasicMaterial({ color });
+      const mesh = new THREE.Mesh(geom, mat);
+      stringGroup.add(mesh);
+      if (isHitTarget) stringHitMeshes.push(mesh);
+    }
+
+    function updateString3D() {
+      clearGroup(stringGroup);
+      stringHitMeshes = [];
+
+      const { W, D, H, routeId, pRatio } = state;
+      const V = getVerts(W, D, H);
+      const route = ROUTES[routeId];
+      const P = route.getP3D(pRatio, W, D, H);
+      const Q = route.getQ3D ? route.getQ3D(pRatio, W, D, H) : null;
+
+      // 常に赤色の糸で描画
+      const RED = 0xef4444;
+      if (Q) {
+        addTubeSegment(V.B, Q, 0.055, RED, false);
+        addTubeSegment(Q, P, 0.055, RED, false);
+        addTubeSegment(P, V.H, 0.055, RED, false);
+        addTubeSegment(V.B, Q, 0.38, RED, true);
+        addTubeSegment(Q, P, 0.38, RED, true);
+        addTubeSegment(P, V.H, 0.38, RED, true);
+
+        const qGeom = new THREE.SphereGeometry(0.11, 16, 16);
+        pointQMesh = new THREE.Mesh(qGeom, new THREE.MeshBasicMaterial({ color: 0xf97316 }));
+        pointQMesh.position.copy(Q);
+        stringGroup.add(pointQMesh);
+      } else {
+        addTubeSegment(V.B, P, 0.055, RED, false);
+        addTubeSegment(P, V.H, 0.055, RED, false);
+        addTubeSegment(V.B, P, 0.38, RED, true);
+        addTubeSegment(P, V.H, 0.38, RED, true);
+        pointQMesh = null;
+      }
+
+      // 点Pの球体（見た目＋つかみやすい当たり判定）
+      const pGeom = new THREE.SphereGeometry(0.18, 20, 20);
+      pointPMesh = new THREE.Mesh(pGeom, new THREE.MeshBasicMaterial({ color: RED }));
+      pointPMesh.position.copy(P);
+      stringGroup.add(pointPMesh);
+
+      const pHit = new THREE.Mesh(
+        new THREE.SphereGeometry(0.55, 12, 12),
+        new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false })
+      );
+      pHit.position.copy(P);
+      stringGroup.add(pHit);
+      stringHitMeshes.push(pHit);
+
+      // Pラベルの位置を更新
+      const pLabel = vertexLabels.find(l => l.isP);
+      if (pLabel) pLabel.pos.copy(P).add(new THREE.Vector3(0.28, 0.28, 0.2));
+
+      // 選択中の辺を更新
+      if (activeEdgeMesh) {
+        const eStart = route.getP3D(0, W, D, H);
+        const eEnd = route.getP3D(1, W, D, H);
+        activeEdgeMesh.geometry.setFromPoints([eStart, eEnd]);
+      }
+
+      return { P, Q, V };
+    }
+
+    function update2DLabels() {
+      const rect = container.getBoundingClientRect();
+      const w = rect.width;
+      const h = rect.height;
+      vertexLabels.forEach(item => {
+        const p = item.pos.clone().project(camera);
+        if (p.z < 1) {
+          item.el.style.display = 'block';
+          item.el.style.left = `${(p.x * 0.5 + 0.5) * w}px`;
+          item.el.style.top = `${(-p.y * 0.5 + 0.5) * h}px`;
+        } else {
+          item.el.style.display = 'none';
+        }
+      });
+    }
+
+    // =========================================================================
+    // 2D 展開図 (SVG) の描画 & ドラッグ
+    // =========================================================================
+    const netSvg = document.getElementById('net-svg');
+    let svgGeom = { topY: 40, bottomY: 220, heightPx: 180, isVertical: false };
+
+    function renderNetSVG() {
+      const { W, D, H, routeId, pRatio } = state;
+      const route = ROUTES[routeId];
+      const dims = route.getDims(W, D, H);
+      const lbl = route.netLabels;
+
+      const svgW = 560, svgH = 280;
+      const padX = 75, padY = 44;
+      const maxW = svgW - padX * 2;
+      const maxH = svgH - padY * 2;
+      const scale = Math.min(maxW / dims.leg1, maxH / dims.leg2);
+
+      const drawA = dims.a * scale;
+      const drawB = dims.b * scale;
+      const drawW = drawA + drawB;
+      const drawH = dims.leg2 * scale;
+      const x0 = (svgW - drawW) / 2;
+      const topY = (svgH - drawH) / 2;
+      const xC = x0 + drawA;
+      const x1 = x0 + drawW;
+      const bottomY = topY + drawH;
+
+      const pY = lbl.isVertical
+        ? topY + pRatio * drawH
+        : bottomY - pRatio * drawH;
+      svgGeom = { topY, bottomY, heightPx: drawH, isVertical: !!lbl.isVertical };
+
+      netSvg.innerHTML = `
+        <rect x="${x0}" y="${topY}" width="${drawA}" height="${drawH}" fill="#e0f2fe" stroke="#0f172a" stroke-width="2" rx="2"/>
+        <rect x="${xC}" y="${topY}" width="${drawB}" height="${drawH}" fill="#f0f9ff" stroke="#0f172a" stroke-width="2" rx="2"/>
+        <line x1="${xC}" y1="${topY}" x2="${xC}" y2="${bottomY}" stroke="#f97316" stroke-width="2.5" stroke-dasharray="6,4"/>
+
+        <!-- 最短補助線 -->
+        <line x1="${x0}" y1="${topY}" x2="${x1}" y2="${bottomY}" stroke="#10b981" stroke-width="2" stroke-dasharray="6,4" opacity="0.85"/>
+
+        <!-- 赤い糸 (B -> P -> H) -->
+        <line x1="${x0}" y1="${topY}" x2="${xC}" y2="${pY}" stroke="#ef4444" stroke-width="3.5" stroke-linecap="round"/>
+        <line x1="${xC}" y1="${pY}" x2="${x1}" y2="${bottomY}" stroke="#ef4444" stroke-width="3.5" stroke-linecap="round"/>
+
+        <!-- 面タイトル -->
+        <text x="${x0 + drawA / 2}" y="${topY + 22}" text-anchor="middle" font-size="11" fill="#475569" font-weight="600">${lbl.f1}</text>
+        <text x="${xC + drawB / 2}" y="${topY + 22}" text-anchor="middle" font-size="11" fill="#475569" font-weight="600">${lbl.f2}</text>
+
+        <!-- 頂点ラベル -->
+        <text x="${x0 - 14}" y="${topY + 5}" text-anchor="end" font-size="16" font-weight="700" fill="#0f172a">${lbl.tl}</text>
+        <text x="${xC}" y="${topY - 12}" text-anchor="middle" font-size="16" font-weight="700" fill="#0f172a">${lbl.tc}</text>
+        <text x="${x1 + 14}" y="${topY + 5}" text-anchor="start" font-size="16" font-weight="700" fill="#0f172a">${lbl.tr}</text>
+        <text x="${x0 - 14}" y="${bottomY + 5}" text-anchor="end" font-size="16" font-weight="700" fill="#0f172a">${lbl.bl}</text>
+        <text x="${xC}" y="${bottomY + 22}" text-anchor="middle" font-size="16" font-weight="700" fill="#0f172a">${lbl.bc}</text>
+        <text x="${x1 + 14}" y="${bottomY + 5}" text-anchor="start" font-size="16" font-weight="700" fill="#0f172a">${lbl.br}</text>
+
+        <!-- 辺の長さ -->
+        <text x="${x0 + drawA / 2}" y="${bottomY + 20}" text-anchor="middle" font-size="12" fill="#475569">${dims.a} cm</text>
+        <text x="${xC + drawB / 2}" y="${bottomY + 20}" text-anchor="middle" font-size="12" fill="#475569">${dims.b} cm</text>
+        <text x="${x1 + 14}" y="${topY + drawH / 2 + 4}" text-anchor="start" font-size="12" fill="#475569">${dims.edgeLen} cm</text>
+
+        <!-- 点P -->
+        <circle id="svg-p-dot" cx="${xC}" cy="${pY}" r="8" fill="#ef4444" stroke="#ffffff" stroke-width="2.5" style="cursor: ns-resize;"/>
+        <circle id="svg-p-hit" cx="${xC}" cy="${pY}" r="22" fill="transparent" style="cursor: ns-resize;"/>
+        <text x="${xC + 14}" y="${pY + 5}" font-size="15" font-weight="700" fill="#ef4444">P</text>
+      `;
+    }
+
+    let isDraggingSVG = false;
+    function updatePFromSVG(clientY) {
+      const pt = netSvg.createSVGPoint();
+      pt.x = 0;
+      pt.y = clientY;
+      const svgP = pt.matrixTransform(netSvg.getScreenCTM().inverse());
+      const ratio = svgGeom.isVertical
+        ? (svgP.y - svgGeom.topY) / svgGeom.heightPx
+        : (svgGeom.bottomY - svgP.y) / svgGeom.heightPx;
+      state.pRatio = Math.max(0, Math.min(1, ratio));
+      syncAllUI();
+    }
+
+    netSvg.addEventListener('pointerdown', (e) => {
+      if (e.target.id === 'svg-p-dot' || e.target.id === 'svg-p-hit') {
+        isDraggingSVG = true;
+        netSvg.setPointerCapture(e.pointerId);
+        updatePFromSVG(e.clientY);
+      }
+    });
+    netSvg.addEventListener('pointermove', (e) => {
+      if (isDraggingSVG) updatePFromSVG(e.clientY);
+    });
+    netSvg.addEventListener('pointerup', () => { isDraggingSVG = false; });
+
+    // =========================================================================
+    // 全体のUI同期
+    // =========================================================================
+    function syncAllUI() {
+      const { P, Q, V } = updateString3D();
+      renderNetSVG();
+
+      const route = ROUTES[state.routeId];
+      let bpLen, phLen;
+      if (Q) {
+        bpLen = V.B.distanceTo(Q) + Q.distanceTo(P);
+        phLen = P.distanceTo(V.H);
+        document.getElementById('surface-note').classList.remove('hidden');
+      } else {
+        bpLen = V.B.distanceTo(P);
+        phLen = P.distanceTo(V.H);
+        document.getElementById('surface-note').classList.add('hidden');
+      }
+      const total = bpLen + phLen;
+      const routeMin = route.getMinDist(state.W, state.D, state.H);
+
+      document.getElementById('val-bp').textContent = bpLen.toFixed(2);
+      document.getElementById('val-ph').textContent = phLen.toFixed(2);
+      document.getElementById('val-total').textContent = total.toFixed(2);
+      document.getElementById('val-route-min').textContent = routeMin.toFixed(2);
+
+      document.getElementById('badge-route').textContent = `通過辺: ${state.routeId}`;
+      document.getElementById('net-faces-label').textContent = route.faces;
+
+      const dims = route.getDims(state.W, state.D, state.H);
+      document.getElementById('formula-box').textContent =
+        Q
+          ? `この辺の表面距離: ${bpLen.toFixed(2)} + ${phLen.toFixed(2)} = ${total.toFixed(2)} cm`
+          : `最短距離 = √(${dims.formulaText}) = ${routeMin.toFixed(2)} cm`;
+
+      // 全8経路のリスト更新
+      let globalMin = Infinity;
+      ROUTE_KEYS.forEach(k => {
+        const d = ROUTES[k].getMinDist(state.W, state.D, state.H);
+        if (d < globalMin) globalMin = d;
+      });
+
+      const listEl = document.getElementById('route-list');
+      listEl.innerHTML = '';
+      ROUTE_KEYS.forEach(k => {
+        const r = ROUTES[k];
+        const minD = r.getMinDist(state.W, state.D, state.H);
+        const isBest = Math.abs(minD - globalMin) < 0.001;
+        const isActive = k === state.routeId;
+
+        const btn = document.createElement('button');
+        btn.className = `px-2.5 py-2 rounded-lg border text-left transition ${
+          isActive
+            ? 'bg-orange-50 border-orange-400 ring-1 ring-orange-300'
+            : 'bg-slate-50 border-slate-200 hover:bg-slate-100'
+        }`;
+        btn.innerHTML = `
+          <div class="flex items-center justify-between">
+            <span class="text-xs font-bold text-slate-800">${r.label}</span>
+            ${isBest ? '<span class="text-[9px] font-bold px-1 py-0.5 rounded bg-emerald-100 text-emerald-700">最短</span>' : ''}
+          </div>
+          <div class="text-[11px] text-slate-500 mt-0.5">${minD.toFixed(2)} cm</div>
+        `;
+        btn.addEventListener('click', () => {
+          state.routeId = k;
+          state.pRatio = r.getOptRatio(state.W, state.D, state.H);
+          syncAllUI();
+        });
+        listEl.appendChild(btn);
+      });
+    }
+
+    // =========================================================================
+    // 3D操作: 赤い糸の直接ドラッグで全8経路を移動 & カメラ回転
+    // =========================================================================
+    const raycaster = new THREE.Raycaster();
+    const pointerNDC = new THREE.Vector2();
+    let isDraggingString = false;
+    let isDraggingCamera = false;
+    let lastX = 0, lastY = 0;
+
+    function updatePointerNDC(clientX, clientY) {
+      const rect = container.getBoundingClientRect();
+      pointerNDC.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      pointerNDC.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+    }
+
+    function projectToScreen(vec3) {
+      const rect = container.getBoundingClientRect();
+      const v = vec3.clone().project(camera);
+      return {
+        x: (v.x * 0.5 + 0.5) * rect.width + rect.left,
+        y: (-v.y * 0.5 + 0.5) * rect.height + rect.top
+      };
+    }
+
+    function snapToNearestEdge2D(clientX, clientY) {
+      let bestRoute = state.routeId;
+      let bestRatio = state.pRatio;
+      let bestDist = Infinity;
+
+      ROUTE_KEYS.forEach(k => {
+        const r = ROUTES[k];
+        const s0 = projectToScreen(r.getP3D(0, state.W, state.D, state.H));
+        const s1 = projectToScreen(r.getP3D(1, state.W, state.D, state.H));
+        const vx = s1.x - s0.x;
+        const vy = s1.y - s0.y;
+        const len2 = vx * vx + vy * vy || 1;
+        let t = ((clientX - s0.x) * vx + (clientY - s0.y) * vy) / len2;
+        t = Math.max(0, Math.min(1, t));
+        const px = s0.x + t * vx;
+        const py = s0.y + t * vy;
+        const dist = Math.hypot(clientX - px, clientY - py);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestRoute = k;
+          bestRatio = t;
+        }
+      });
+
+      state.routeId = bestRoute;
+      state.pRatio = bestRatio;
+      syncAllUI();
+    }
+
+    container.addEventListener('pointerdown', (e) => {
+      updatePointerNDC(e.clientX, e.clientY);
+      raycaster.setFromCamera(pointerNDC, camera);
+      const hits = raycaster.intersectObjects(stringHitMeshes, false);
+
+      container.setPointerCapture(e.pointerId);
+      if (hits.length > 0) {
+        isDraggingString = true;
+        container.style.cursor = 'grabbing';
+        snapToNearestEdge2D(e.clientX, e.clientY);
+      } else {
+        isDraggingCamera = true;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        container.style.cursor = 'move';
+      }
+    });
+
+    container.addEventListener('pointermove', (e) => {
+      if (isDraggingString) {
+        snapToNearestEdge2D(e.clientX, e.clientY);
+      } else if (isDraggingCamera) {
+        const dx = e.clientX - lastX;
+        const dy = e.clientY - lastY;
+        lastX = e.clientX;
+        lastY = e.clientY;
+        camState.theta -= dx * 0.008;
+        camState.phi = Math.max(0.15, Math.min(Math.PI - 0.15, camState.phi - dy * 0.008));
+        updateCamera();
+      } else {
+        updatePointerNDC(e.clientX, e.clientY);
+        raycaster.setFromCamera(pointerNDC, camera);
+        const hits = raycaster.intersectObjects(stringHitMeshes, false);
+        container.style.cursor = hits.length > 0 ? 'grab' : 'default';
+      }
+    });
+
+    function stopDrag() {
+      isDraggingString = false;
+      isDraggingCamera = false;
+      container.style.cursor = 'default';
+    }
+    container.addEventListener('pointerup', stopDrag);
+    container.addEventListener('pointercancel', stopDrag);
+
+    container.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      camState.radius = Math.max(5, Math.min(28, camState.radius + e.deltaY * 0.01));
+      updateCamera();
+    }, { passive: false });
+
+    // =========================================================================
+    // ボタン & スライダーイベント
+    // =========================================================================
+    document.getElementById('btn-zoom-in').addEventListener('click', () => {
+      camState.radius = Math.max(5, camState.radius - 1.5);
+      updateCamera();
+    });
+    document.getElementById('btn-zoom-out').addEventListener('click', () => {
+      camState.radius = Math.min(28, camState.radius + 1.5);
+      updateCamera();
+    });
+    document.getElementById('btn-reset-cam').addEventListener('click', () => {
+      camState.theta = 0.62;
+      camState.phi = 1.18;
+      camState.radius = 13.5;
+      updateCamera();
+    });
+
+    document.getElementById('btn-snap-current').addEventListener('click', () => {
+      state.pRatio = ROUTES[state.routeId].getOptRatio(state.W, state.D, state.H);
+      syncAllUI();
+    });
+
+    document.getElementById('btn-snap-global').addEventListener('click', () => {
+      let bestK = 'CG';
+      let bestD = Infinity;
+      ROUTE_KEYS.forEach(k => {
+        const d = ROUTES[k].getMinDist(state.W, state.D, state.H);
+        if (d < bestD) { bestD = d; bestK = k; }
+      });
+      state.routeId = bestK;
+      state.pRatio = ROUTES[bestK].getOptRatio(state.W, state.D, state.H);
+      syncAllUI();
+    });
+
+    const sliderW = document.getElementById('slider-w');
+    const sliderD = document.getElementById('slider-d');
+    const sliderH = document.getElementById('slider-h');
+
+    function onDimChange() {
+      state.W = parseFloat(sliderW.value);
+      state.D = parseFloat(sliderD.value);
+      state.H = parseFloat(sliderH.value);
+      document.getElementById('disp-w').textContent = state.W;
+      document.getElementById('disp-d').textContent = state.D;
+      document.getElementById('disp-h').textContent = state.H;
+      rebuildBox();
+      syncAllUI();
+    }
+    sliderW.addEventListener('input', onDimChange);
+    sliderD.addEventListener('input', onDimChange);
+    sliderH.addEventListener('input', onDimChange);
+
+    document.getElementById('btn-reset-dims').addEventListener('click', () => {
+      sliderW.value = 5;
+      sliderD.value = 4;
+      sliderH.value = 3;
+      onDimChange();
+    });
+
+    // =========================================================================
+    // リサイズ & アニメーションループ
+    // =========================================================================
+    function handleResize() {
+      const rect = container.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      camera.aspect = rect.width / rect.height;
+      camera.updateProjectionMatrix();
+      renderer.setSize(rect.width, rect.height);
+    }
+    window.addEventListener('resize', handleResize);
+
+    function animate() {
+      requestAnimationFrame(animate);
+      renderer.render(scene, camera);
+      update2DLabels();
+    }
+
+    window.onload = function () {
+      handleResize();
+      rebuildBox();
+      syncAllUI();
+      animate();
+    };
+  </script>
+</body>
+</html>
